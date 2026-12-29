@@ -38,8 +38,8 @@ python tools/usb_probe.py --watch
 ## Yol Haritası
 
 - [x] **Faz 0:** Depo iskeleti, güvenlik kuralları (`.gitignore`), protokol şartnamesi şablonu
-- [ ] **Faz 1:** USB descriptor/hız analizi, `SET_MODE` (Config 5), CDC NCM + IPv6 + mDNS `_rdlink._tcp` keşfi
-- [ ] **Faz 2:** Statik Sidecar / Rapport / AVConference protokol şartnamesi (`Dinit`, `vcMediaStreamFramerate`, HEVC 10-bit, `HIDRelay`)
+- [x] **Faz 1:** USB descriptor/hız analizi, `SET_MODE` (Config 5 / `05030300`), user-mode CDC-NCM (`NTB-16`) + canlı IPv6 ping & mDNS (`_companion-link._tcp`, `_remoted._tcp`)
+- [ ] **Faz 2:** Statik Sidecar / Rapport / AVConference protokol şartnamesi (`Dinit`, `vcMediaStreamFramerate`, HEVC 10-bit, `HIDRelay`) + TCP/Rapport el sıkışması analizi
 - [ ] **Faz 3:** Windows UMDF 2 `IddCx` (`2388×1668 @ 60/120Hz`) + RTX 4060 NVENC Zero-Copy (`< 2 ms` encode)
 - [ ] **Faz 4:** Rapport `Pair-Verify` + Native Sidecar akışı (60Hz temel + 120Hz / HEVC 10-bit sınır testleri)
 - [ ] **Faz 5:** Apple Pencil 2 & Multi-Touch (Windows Ink) + PnP tak-çalıştır servisi

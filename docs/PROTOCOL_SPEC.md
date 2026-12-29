@@ -52,8 +52,10 @@ Apple iOS/iPadOS cihazları takıldığında birden fazla USB konfigürasyonu (`
 
 | Servis | Port | TXT Anahtarları | Notlar |
 | :--- | :--- | :--- | :--- |
-| `_rdlink._tcp` | *TBD* | *TBD* | *Faz 1'de yakalanacak* |
-| `_companion-link._tcp` | *TBD* | *TBD* | *Faz 1'de yakalanacak* |
+| `_companion-link._tcp` | Dinamik (ör. `49158`) | `rpBA`, `rpAD`, `rpFl=0x10000`, `rpHN`, `rpMac=1`, `rpVr=715.2` | **Deney #3'te canlı yakalandı (MI_04/05)** |
+| `_remoted._tcp` | Dinamik (ör. `58749`) | *(boş)* | **Deney #3'te canlı yakalandı (CoreDevice/RSD, `ncm._remoted._tcp`)** |
+| `_device-info._tcp` | — | `model=J417AP` | **Deney #3'te canlı yakalandı (iPad Pro 11" A12Z)** |
+| `_rdlink._tcp` | *TBD* | *TBD* | *Başlangıçta yayınlanmadı; Pair 1 (`MI_02/03`) veya Rapport/remoted sonrası tetiklenip tetiklenmediği incelenecek* |
 
 ---
 
@@ -133,4 +135,23 @@ Apple iOS/iPadOS cihazları takıldığında birden fazla USB konfigürasyonu (`
 - **Kritik Windows Bulgusu (`UsbNcm` Neden `[Error]` Verdi?):**
   - Windows `usbccgp`, IAD (`0x0B`) olmadığı veya Apple özel CDC Union yapısından dolayı `MI_04` (`NCM Control`) ile `MI_05` (`NCM Data`) arayüzlerini ayrı alt aygıtlar olarak böldü.
   - Microsoft'un yerleşik `UsbNcm` sürücüsü yalnızca `MI_04` üstüne yüklendiği için `MI_05` veri uç noktalarını (`0x88 IN / 0x06 OUT`) göremedi ve `[Error]` durumuna düştü.
-  - **Çözüm:** User-mode `WinUSB` ile `MI_04` (Control) + `MI_05` (Data `alt=1`) birlikte açılarak doğrudan `NTB-16` üzerinden IPv6 link-local + mDNS (`_rdlink._tcp`, `_companion-link._tcp`) konuşulacak!
+  - **Çözüm:** User-mode `WinUSB` ile `MI_04` (Control) + `MI_05` (Data `alt=1`) birlikte açılarak doğrudan `NTB-16` üzerinden IPv6 link-local + mDNS konuşulması doğrulandı.
+
+### Deney #3 — User-Mode CDC-NCM (`NTB-16`) Üzerinden Canlı IPv6 Ping & mDNS Keşfi
+- **Tarih:** 2026-12-29
+- **Araç:** `python tools/ncm_mdns_probe.py --seconds 8` (harici paket ve çekirdek sürücüsü olmadan saf Python + WinUSB)
+- **CDC-NCM Parametreleri (`GET_NTB_PARAMETERS` `0x80`):**
+  - `bmNtbFormatsSupported = 0x0003` (hem **NTB-16** hem **NTB-32** destekli)
+  - `dwNtbInMaxSize = 32764`, `dwNtbOutMaxSize = 32764` (32 KB jumbo NTB blokları)
+  - `wNdpOutDivisor = 4`, `wNdpOutPayloadRemainder = 0`, `wNdpOutAlignment = 4`
+  - `CDC Ethernet Networking`: `wMaxSegmentSize = 16014` byte (jumbo Ethernet çerçevesi)
+- **Canlı IPv6 & NDP Sonucu:**
+  - Host → iPad Router Solicitation & All-Nodes Echo Request (`ff02::1`) gönderildi.
+  - iPad `ICMPv6 Type 135` (Neighbor Solicitation) gönderdi → Host `ICMPv6 Type 136` (Neighbor Advertisement) yanıtladı → iPad **`ICMPv6 Type 129` (Echo Reply)** ile IPv6 link-local (`fe80::/64`) bağlantısını doğruladı.
+- **Canlı Yakalanan iPad mDNS Servisleri (`MI_04` + `MI_05`):**
+  - `_device-info._tcp.local` → `model=J417AP`
+  - `_companion-link._tcp.local` → Rapport TCP portu (ör. `49158`), `rpVr=715.2`, `rpFl=0x10000`, `rpMac=1`, `rpBA`, `rpAD`, `rpHN`
+  - `_remoted._tcp.local` (`ncm._remoted._tcp.local`) → Remote Service Discovery (RSD / CoreDevice) TCP portu (ör. `58749`)
+- **Önemli Gözlem:**
+  - `MI_04/05` üzerinde doğrudan **`_companion-link._tcp` (`rpVr=715.2`)** ve **`_remoted._tcp`** aktif!
+  - `_rdlink._tcp` servisinin başlangıçta yayınlanmamış olması, Sidecar'ın ya doğrudan **`_companion-link._tcp`** (Rapport TCP portu) üzerinden başlatıldığını ya da `_remoted._tcp` (RSD) / Pair-Verify sonrası tetiklendiğini gösteriyor. Bir sonraki fazda (Faz 2 + TCP el sıkışması) bu netleştirilecek.
