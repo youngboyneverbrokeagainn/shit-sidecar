@@ -1,0 +1,54 @@
+# Build outputs (C++ / CMake / MSVC / WDK)
+build/
+out/
+bin/
+x64/
+ARM64/
+Debug/
+Release/
+.vs/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+*.sys
+*.cat
+*.inf.bak
+*.log
+*.tlog
+*.lastbuildstate
+
+# Certificates & signing keys (NEVER commit)
+*.cer
+*.pfx
+*.pvk
+*.key
+*.pem
+*.identity
+*.dpapi
+secrets/
+
+# Raw USB/network captures & local dumps (may contain device identifiers)
+captures/
+*.pcap
+*.pcapng
+*.etl
+*.dmp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# IDE & OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
