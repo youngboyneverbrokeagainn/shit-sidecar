@@ -425,6 +425,41 @@ def parse_config_descriptor(raw: bytes) -> dict[str, Any]:
             }
             config["interfaces"].append(current_iface)
 
+        elif d_type == 0x0B and d_len >= 8:  # INTERFACE ASSOCIATION DESCRIPTOR (IAD)
+            _, _, first_if, if_cnt, f_cls, f_sub, f_proto, i_func = struct.unpack_from(
+                "<BBBBBBBB", raw, offset
+            )
+            config.setdefault("iads", []).append(
+                {
+                    "firstInterface": first_if,
+                    "interfaceCount": if_cnt,
+                    "class_triple": f"{f_cls:02X}/{f_sub:02X}/{f_proto:02X}",
+                    "iFunction": i_func,
+                }
+            )
+
+        elif d_type == 0x24 and d_len >= 3 and current_iface is not None:  # CS_INTERFACE (CDC)
+            subtype = raw[offset + 2]
+            body = raw[offset : offset + d_len]
+            cdc_entry: dict[str, Any] = {"subtype": f"0x{subtype:02X}", "raw": body.hex()}
+            if subtype == 0x06 and d_len >= 5:  # CDC Union
+                cdc_entry["name"] = "CDC Union"
+                cdc_entry["controlInterface"] = body[3]
+                cdc_entry["subordinateInterfaces"] = list(body[4:])
+            elif subtype == 0x0F and d_len >= 13:  # CDC Ethernet Networking
+                i_mac, bm_stats, w_max_seg, w_mc_filters, b_pwr = struct.unpack_from(
+                    "<BIHHB", body, 3
+                )
+                cdc_entry["name"] = "CDC Ethernet Networking"
+                cdc_entry["iMACAddress"] = i_mac
+                cdc_entry["wMaxSegmentSize"] = w_max_seg
+            elif subtype == 0x1A and d_len >= 6:  # CDC NCM Functional
+                bcd_ncm, bm_caps = struct.unpack_from("<HB", body, 3)
+                cdc_entry["name"] = "CDC NCM Functional"
+                cdc_entry["bcdNcmVersion"] = f"{bcd_ncm >> 8}.{(bcd_ncm >> 4) & 0xF}{bcd_ncm & 0xF}"
+                cdc_entry["bmNetworkCapabilities"] = f"0x{bm_caps:02X}"
+            current_iface.setdefault("cdc_descriptors", []).append(cdc_entry)
+
         elif d_type == 0x05 and d_len >= 7 and current_iface is not None:  # ENDPOINT
             _, _, ep_addr, bm_attr, w_max_pkt, b_interval = struct.unpack_from(
                 "<BBBBHB", raw, offset
@@ -522,7 +557,12 @@ def probe_usb_hubs(show_all: bool = False) -> list[dict[str, Any]]:
                 if not show_all and dd.idVendor != APPLE_VID:
                     continue
 
-                # Check SuperSpeedPlus (10Gbps) via V2 IOCTL
+                # Check SuperSpeed / SuperSpeedPlus flags via V2 IOCTL
+                # usbioctl.h USB_NODE_CONNECTION_INFORMATION_EX_V2_FLAGS:
+                #   0x01: DeviceIsOperatingAtSuperSpeedOrHigher
+                #   0x02: DeviceIsSuperSpeedCapableOrHigher
+                #   0x04: DeviceIsOperatingAtSuperSpeedPlusOrHigher
+                #   0x08: DeviceIsSuperSpeedPlusCapableOrHigher
                 speed_label = USB_SPEED_NAMES.get(conn.Speed, f"Unknown ({conn.Speed})")
                 v2 = USB_NODE_CONNECTION_INFORMATION_EX_V2()
                 v2.ConnectionIndex = port
@@ -538,11 +578,12 @@ def probe_usb_hubs(show_all: bool = False) -> list[dict[str, Any]]:
                     ctypes.byref(bytes_ret),
                     None,
                 ):
-                    if v2.Flags & 0x02:  # DeviceIsOperatingAtSuperSpeedPlusOrHigher
+                    if v2.Flags & 0x04:
                         speed_label = "SuperSpeedPlus (USB 3.1 Gen 2 — 10 Gbps+)"
-                    elif v2.Flags & 0x01:  # DeviceIsSuperSpeedCapableOrHigher
-                        if conn.Speed < 3:
-                            speed_label += " [UYARI: Cihaz USB 3.x destekliyor ama kablo/port USB 2.0!]"
+                    elif v2.Flags & 0x01:
+                        speed_label = "SuperSpeed (USB 3.0/3.1 Gen 1 — 5 Gbps)"
+                    elif v2.Flags & (0x02 | 0x08):
+                        speed_label += " [UYARI: Cihaz USB 3.x destekliyor ama kablo/port USB 2.0!]"
 
                 manufacturer = get_string_descriptor(kernel32, handle, port, dd.iManufacturer)
                 product = get_string_descriptor(kernel32, handle, port, dd.iProduct)
@@ -566,6 +607,13 @@ def probe_usb_hubs(show_all: bool = False) -> list[dict[str, Any]]:
                             )
                             if iname:
                                 iface["interfaceName"] = iname
+                            for cdc in iface.get("cdc_descriptors", []):
+                                if "iMACAddress" in cdc and cdc["iMACAddress"]:
+                                    mac = get_string_descriptor(
+                                        kernel32, handle, port, cdc["iMACAddress"]
+                                    )
+                                    if mac:
+                                        cdc["macAddress"] = mac
                         configs.append(parsed)
 
                 bcd_usb = f"{dd.bcdUSB >> 8}.{(dd.bcdUSB >> 4) & 0xF}{dd.bcdUSB & 0xF}"
@@ -668,15 +716,27 @@ def print_report(devices: list[dict[str, Any]], pnp: list[dict[str, str]], show_
                     )
                     if eps:
                         print(f"          EP: {eps}")
+                    for cdc in iface.get("cdc_descriptors", []):
+                        cname_cdc = cdc.get("name") or f"CDC({cdc['subtype']})"
+                        extras = []
+                        if "controlInterface" in cdc:
+                            extras.append(f"ctl={cdc['controlInterface']} sub={cdc['subordinateInterfaces']}")
+                        if "macAddress" in cdc:
+                            extras.append(f"MAC={cdc['macAddress']} MTU={cdc.get('wMaxSegmentSize')}")
+                        if "bcdNcmVersion" in cdc:
+                            extras.append(f"v{cdc['bcdNcmVersion']} caps={cdc['bmNetworkCapabilities']}")
+                        if extras:
+                            print(f"          {cname_cdc}: {', '.join(extras)}")
 
     if pnp:
         print("\n--- Windows PnP Driver Bindings (VID_05AC) ---")
         for row in pnp:
-            print(
-                f"  [{row.get('Status', '?')}] {row.get('Class', '?'):<12} "
-                f"drv={str(row.get('Service') or '-'):<14} "
-                f"{row.get('FriendlyName') or '-'} ({row.get('InstanceId')})"
-            )
+            status = str(row.get("Status") or "?")
+            cls = str(row.get("Class") or "-")
+            drv = str(row.get("Service") or "-")
+            name = str(row.get("FriendlyName") or "-")
+            inst = str(row.get("InstanceId") or "-")
+            print(f"  [{status}] {cls:<12} drv={drv:<14} {name} ({inst})")
     print()
 
 

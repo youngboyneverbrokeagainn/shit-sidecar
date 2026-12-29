@@ -102,6 +102,35 @@ Apple iOS/iPadOS cihazları takıldığında birden fazla USB konfigürasyonu (`
 
 ## 7. Canlı Deney Kayıtları
 
-### Deney #1 — iPad Pro 11" A12Z USB Enumeration & Hız Kontrolü
-- **Tarih:** *Bekleniyor (Faz 1)*
-- **Sonuç:** `python tools/usb_probe.py` çıktısı ile güncellenecek.
+### Deney #1 — iPad Pro 11" (A12Z) Başlangıç USB Enumeration & Hız Kontrolü
+- **Tarih:** 2026-12-29
+- **Cihaz:** `Apple Inc. iPad` (`VID 0x05AC : PID 0x12AB`, CPID `0x8027` / A12Z)
+- **USB Sürümü & Hız:** `bcdUSB = 2.10` (USB 3.x BOS yetenekli), şu anki kablo/port bağlantısı **High-Speed (USB 2.0 — 480 Mbps, Bulk maxPacketSize = 512B)** — cihazın kendisi SuperSpeed destekliyor (`V2_FLAGS & 0x02`).
+- **Aktif Konfigürasyon:** `3 / 4` (Config 5 başlangıçta gizli — `SET_MODE` (`bRequest = 0x52`) öncesi durum):
+  - **Config 1 (`PTP`):** `IF#0 [06/01/01]` (`EP 0x02 OUT Bulk 512B`, `0x81 IN Bulk 512B`, `0x83 IN Int 64B`)
+  - **Config 2 (`iPod USB Interface`):** `IF#0 [01/01/00]`, `IF#1 [01/02/00]`, `IF#2 [03/00/00] HID`
+  - **Config 3 (`PTP + Apple Mobile Device` — AKTİF):** `IF#0 [06/01/01] PTP` + `IF#1 [FF/FE/02] Apple USB Multiplexor` (`EP 0x04 OUT Bulk 512B`, `0x85 IN Bulk 512B`)
+  - **Config 4 (`PTP + Apple Mobile Device + Apple USB Ethernet`):** `IF#0 PTP` + `IF#1 usbmuxd` + `IF#2 [FF/FD/01] AppleUSBEthernet` (`EP 0x86 IN Bulk 512B`, `0x05 OUT Bulk 512B`)
+- **Windows PnP Sürücü Bağlantıları:**
+  - Parent: `usbccgp` (`Apple Mobile Device USB Composite Device`)
+  - `MI_00`: `WUDFWpdMtp` (`Apple iPad`)
+  - `MI_01`: **`WINUSB`** (`Apple Mobile Device USB Device`)
+- **Bulgular & Sonraki Adım:**
+  1. `Config 5` (CDC NCM `02/0D/00`) varsayılan enumeration'da yok; Apple vendor kontrol transferi (`GET_MODE 0x45` / `SET_MODE 0x52`, `wIndex=3`) ile açılması gerekiyor.
+  2. `MI_01` varsayılan Apple sürücüsünde `{WUDFRd, AppleKmdfFilter}` üst filtrelerine sahip olduğundan ham WinUSB açılışını `err=50` ile reddediyor; temiz Microsoft `WinUSB` sürücüsüyle `GET_MODE (0x45)` doğrudan okunabildi (`03030300`).
+
+### Deney #2 — `SET_MODE (0x52, mode=3)` ile Config 5 (`05030300`) Canlı Açılışı
+- **Tarih:** 2026-12-29
+- **Tetikleme:** `python tools/usb_mode.py --set-mode 3` → `bmRequestType=0xC0, bRequest=0x52, wValue=0, wIndex=3` → Yanıt `0x00`
+- **Sonuç:** iPad yeniden numaralandı ve **`Active Config: 5 / 5`** (`GET_MODE 0x45` = **`05030300`**) aktif oldu!
+- **Config 5 Arayüz Haritası (A12Z 11"):**
+  - `IF#0` `[06/01/01]` — `PTP` (`0x02 OUT`, `0x81 IN`, `0x83 Int`)
+  - `IF#1` `[FF/FE/02]` — `Apple USB Multiplexor` (`0x04 OUT`, `0x85 IN`)
+  - `IF#2` `[02/0D/00]` — `NCM Control #1` (`0x86 IN Interrupt 16B`) — **Tethering / Hotspot NCM**
+  - `IF#3` `[0A/00/01]` — `NCM Data #1` (`alt=1`: `0x87 IN Bulk 512B`, `0x05 OUT Bulk 512B`)
+  - **`IF#4` `[02/0D/00]` — `NCM Control #2`** *(Interrupt endpoint yok)* — **Sidecar / RDLink / RemoteXPC Özel NCM**
+  - **`IF#5` `[0A/00/01]` — `NCM Data #2`** (`alt=1`: `0x88 IN Bulk 512B`, `0x06 OUT Bulk 512B`)
+- **Kritik Windows Bulgusu (`UsbNcm` Neden `[Error]` Verdi?):**
+  - Windows `usbccgp`, IAD (`0x0B`) olmadığı veya Apple özel CDC Union yapısından dolayı `MI_04` (`NCM Control`) ile `MI_05` (`NCM Data`) arayüzlerini ayrı alt aygıtlar olarak böldü.
+  - Microsoft'un yerleşik `UsbNcm` sürücüsü yalnızca `MI_04` üstüne yüklendiği için `MI_05` veri uç noktalarını (`0x88 IN / 0x06 OUT`) göremedi ve `[Error]` durumuna düştü.
+  - **Çözüm:** User-mode `WinUSB` ile `MI_04` (Control) + `MI_05` (Data `alt=1`) birlikte açılarak doğrudan `NTB-16` üzerinden IPv6 link-local + mDNS (`_rdlink._tcp`, `_companion-link._tcp`) konuşulacak!
