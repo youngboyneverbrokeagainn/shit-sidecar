@@ -154,4 +154,22 @@ Apple iOS/iPadOS cihazları takıldığında birden fazla USB konfigürasyonu (`
   - `_remoted._tcp.local` (`ncm._remoted._tcp.local`) → Remote Service Discovery (RSD / CoreDevice) TCP portu (ör. `58749`)
 - **Önemli Gözlem:**
   - `MI_04/05` üzerinde doğrudan **`_companion-link._tcp` (`rpVr=715.2`)** ve **`_remoted._tcp`** aktif!
-  - `_rdlink._tcp` servisinin başlangıçta yayınlanmamış olması, Sidecar'ın ya doğrudan **`_companion-link._tcp`** (Rapport TCP portu) üzerinden başlatıldığını ya da `_remoted._tcp` (RSD) / Pair-Verify sonrası tetiklendiğini gösteriyor. Bir sonraki fazda (Faz 2 + TCP el sıkışması) bu netleştirilecek.
+  - `_rdlink._tcp` servisinin başlangıçta yayınlanmamış olması, Sidecar'ın ya doğrudan **`_companion-link._tcp`** (Rapport TCP portu) üzerinden başlatıldığını ya da `_remoted._tcp` (RSD) / Pair-Verify sonrası tetiklendiğini gösteriyor.
+
+### Deney #4 — User-Mode TCP/IPv6 Üzerinden Canlı `_remoted._tcp` (RSD) & `_companion-link._tcp` (Rapport) Probu
+- **Tarih:** 2026-12-29
+- **Araç:** `python tools/ncm_tcp_probe.py` (saf Python user-space TCP/IPv6 + HTTP/2 + OPACK/TLV8)
+- **Sonuçlar:**
+  1. **`_remoted._tcp` (RSD — HTTP/2 + RemoteXPC):**
+     - User-mode TCP 3-way handshake (`SYN → SYN-ACK → ACK`) başarılı.
+     - HTTP/2 `PRI` + `SETTINGS` + Stream 1/3 XPC el sıkışmasına iPad **147 byte** geçerli HTTP/2 + RemoteXPC ACK yanıtı döndü (RSD servis manifestosu için sonraki RemoteXPC check-in akışı incelenecek).
+  2. **`_companion-link._tcp` (Rapport `rpVr=715.2` — Port `49158`):**
+     - **OPACK + TLV8 çerçeveleme %100 doğrulandı!**
+     - **`PS_Start (0x03)` (Pair-Setup M1 — `Method=0, State=1`)** gönderildiğinde iPad **`0x04` (`PS_Next`, 417 byte)** döndü:
+       - `kTLVType_State = 0x02` (**M2 — Pair-Setup kabul edildi!**)
+       - `kTLVType_Salt` (16 byte)
+       - `kTLVType_PublicKey` (384 byte **SRP-6a 3072-bit** sunucu açık anahtarı `B`)
+     - **`PV_Start (0x05)` (Pair-Verify M1 — rastgele 32B anahtar)** gönderildiğinde iPad **`0x06` (`PV_Next`, 12 byte)** döndü:
+       - `kTLVType_Error = 0x01`, `kTLVType_State = 0x02` (çerçeve ayrıştırıldı, kimlik/bayrak doğrulaması bekleniyor).
+- **Sonraki Adım:**
+  - `PS_Start` M2 sırasında iPad ekranında PIN/eşleşme penceresi çıkıp çıkmadığının doğrulanması + Faz 2 (macOS VM statik `SidecarCore` / `Rapport` / `Dinit` protokol sözlüğü).
