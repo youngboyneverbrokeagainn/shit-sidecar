@@ -19,9 +19,8 @@ struct alignas(16) ShaderParams {
     uint32_t pad;
 };
 
-// BT.709 limited-range BGRA8 -> NV12 compute shader.
-// Each thread processes a 2x2 pixel block so Y (4 pixels) and UV (1 chroma pair)
-// are written in a single dispatch with zero inter-thread synchronization.
+// BT.709 limited-range BGRA8 -> NV12 compute shader with built-in bilinear scaling.
+// Supports arbitrary input desktop dimensions (e.g. 1920x1080 -> 2388x1668) in VRAM with zero CPU copies.
 const char* kBgraToNv12Hlsl = R"(
 cbuffer Params : register(b0) {
     uint width;
@@ -31,16 +30,15 @@ cbuffer Params : register(b0) {
 };
 
 Texture2D<float4> srcBgra : register(t0);
+SamplerState linearSamp : register(s0);
 RWTexture2D<unorm float> dstY : register(u0);
 RWTexture2D<unorm float2> dstUV : register(u1);
 
 float ComputeY(float3 rgb) {
-    // BT.709 studio swing: Y in [16..235]/255
     return saturate((16.0 / 255.0) + dot(rgb, float3(0.182586, 0.614231, 0.062007)));
 }
 
 float2 ComputeUV(float3 rgb) {
-    // BT.709 studio swing: Cb, Cr in [16..240]/255
     float u = (128.0 / 255.0) + dot(rgb, float3(-0.100644, -0.338572, 0.439216));
     float v = (128.0 / 255.0) + dot(rgb, float3(0.439216, -0.398942, -0.040274));
     return saturate(float2(u, v));
@@ -52,10 +50,11 @@ void main(uint3 tid : SV_DispatchThreadID) {
     uint y = tid.y * 2;
     if (x + 1 >= width || y + 1 >= height) return;
 
-    float3 p00 = srcBgra.Load(int3(x,     y,     0)).rgb;
-    float3 p10 = srcBgra.Load(int3(x + 1, y,     0)).rgb;
-    float3 p01 = srcBgra.Load(int3(x,     y + 1, 0)).rgb;
-    float3 p11 = srcBgra.Load(int3(x + 1, y + 1, 0)).rgb;
+    float2 inv = float2(1.0 / float(width), 1.0 / float(height));
+    float3 p00 = srcBgra.SampleLevel(linearSamp, (float2(x,     y    ) + 0.5) * inv, 0).rgb;
+    float3 p10 = srcBgra.SampleLevel(linearSamp, (float2(x + 1, y    ) + 0.5) * inv, 0).rgb;
+    float3 p01 = srcBgra.SampleLevel(linearSamp, (float2(x,     y + 1) + 0.5) * inv, 0).rgb;
+    float3 p11 = srcBgra.SampleLevel(linearSamp, (float2(x + 1, y + 1) + 0.5) * inv, 0).rgb;
 
     dstY[uint2(x,     y    )] = ComputeY(p00);
     dstY[uint2(x + 1, y    )] = ComputeY(p10);
@@ -279,7 +278,17 @@ bool D3D11Converter::Initialize(uint32_t width, uint32_t height, std::string& ou
         return false;
     }
 
-    // 4. Constant buffer + compute shaders
+    // 4. Constant buffer + linear sampler + compute shaders
+    D3D11_SAMPLER_DESC samp_desc{};
+    samp_desc.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    samp_desc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp_desc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp_desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    if (FAILED(device_->CreateSamplerState(&samp_desc, &linear_sampler_))) {
+        out_error = "CreateSamplerState failed.";
+        return false;
+    }
+
     D3D11_BUFFER_DESC cb_desc{};
     cb_desc.ByteWidth = sizeof(ShaderParams);
     cb_desc.Usage = D3D11_USAGE_DYNAMIC;
@@ -335,11 +344,13 @@ bool D3D11Converter::ConvertBgraToNv12(ID3D11ShaderResourceView* bgra_srv, std::
 
     ID3D11Buffer* cbs[] = {cb_params_.Get()};
     ID3D11ShaderResourceView* srvs[] = {bgra_srv};
+    ID3D11SamplerState* samps[] = {linear_sampler_.Get()};
     ID3D11UnorderedAccessView* uavs[] = {nv12_y_uav_.Get(), nv12_uv_uav_.Get()};
 
     context_->CSSetShader(cs_bgra_to_nv12_.Get(), nullptr, 0);
     context_->CSSetConstantBuffers(0, 1, cbs);
     context_->CSSetShaderResources(0, 1, srvs);
+    context_->CSSetSamplers(0, 1, samps);
     context_->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
     context_->Dispatch(((width_ / 2) + 15) / 16, ((height_ / 2) + 15) / 16, 1);
 

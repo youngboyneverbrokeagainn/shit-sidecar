@@ -56,9 +56,10 @@ private:
     ComPtr<ID3D11UnorderedAccessView> bench_bgra_uav_;
     ComPtr<ID3D11ShaderResourceView> bench_bgra_srv_;
 
-    // Compute shaders + constant buffer
+    // Compute shaders + sampler + constant buffer
     ComPtr<ID3D11ComputeShader> cs_bgra_to_nv12_;
     ComPtr<ID3D11ComputeShader> cs_bench_pattern_;
+    ComPtr<ID3D11SamplerState> linear_sampler_;
     ComPtr<ID3D11Buffer> cb_params_;
 };
 

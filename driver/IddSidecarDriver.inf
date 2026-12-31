@@ -1,0 +1,62 @@
+[Version]
+Signature="$Windows NT$"
+Class=Display
+ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%ManufacturerName%
+CatalogFile=IddSidecarDriver.cat
+DriverVer=12/31/2026,0.1.0.0
+PnpLockdown=1
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTamd64.10.0...22000
+
+[Standard.NTamd64.10.0...22000]
+%DeviceName%=IddSidecar_Install, Root\ShitSidecarDisplay
+
+[SourceDisksFiles]
+IddSidecarDriver.dll=1
+
+[SourceDisksNames]
+1=%DiskName%
+
+[DestinationDirs]
+UMDriverCopy=12,UMDF
+
+[UMDriverCopy]
+IddSidecarDriver.dll
+
+[IddSidecar_Install.NT]
+CopyFiles=UMDriverCopy
+
+[IddSidecar_Install.NT.HW]
+AddReg=IddSidecar_HW_AddReg
+
+[IddSidecar_HW_AddReg]
+HKR,"UpperFilters",0x00010008,"IndirectKmd"
+HKR,"WUDF","DeviceGroup",,"IddSidecarGroup"
+
+[IddSidecar_Install.NT.Services]
+AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[WUDFRD_ServiceInstall]
+DisplayName=%WudfRdDisplayName%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\WUDFRd.sys
+
+[IddSidecar_Install.NT.Wdf]
+UmdfService=IddSidecarDriver,IddSidecar_WdfInstall
+UmdfServiceOrder=IddSidecarDriver
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
+
+[IddSidecar_WdfInstall]
+UmdfLibraryVersion=2.33.0
+ServiceBinary=%12%\UMDF\IddSidecarDriver.dll
+
+[Strings]
+ManufacturerName="shit-sidecar"
+DiskName="shit-sidecar Virtual Display Installation Disk"
+DeviceName="shit-sidecar iPad Pro 11 Virtual Display (60Hz/120Hz)"
+WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"

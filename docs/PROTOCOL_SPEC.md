@@ -191,3 +191,19 @@ Apple iOS/iPadOS cihazları takıldığında birden fazla USB konfigürasyonu (`
 - **Mühendislik Çıkarımı:**
   - `2388×1668 @ 120Hz HEVC 65 Mbps` profilinde 240 ardışık karenin tamamı (`max = 7.72 ms < 8.33 ms`) sıfır kare düşüşüyle kodlandı; ortalama **`2.74 ms`**!
   - Ortalama `65 KB/kare` boyutu, iPad Pro A12Z’nin **32 KB jumbo CDC-NCM (`NTB-16`)** bloğuna yalnızca **2–3 USB paketinde** sığar.
+
+### Deney #6 — Tam Uçtan Uca Host Hattı & 10/10 Kriptografi/Protokol Doğrulaması
+- **Tarih:** 2026-12-31
+- **Derleme:** `CMake + Ninja + MSVC 19.44` (`/std:c++20 /O2 /W4` — sıfır uyarı, 5 yürütülebilir hedef: `core_tests`, `nvenc_bench`, `live_pipeline_bench`, `ncm_probe_cpp`, `sidecar_host`)
+- **`core_tests.exe` (10/10 PASS):**
+  - `TLV8` (384B SRP parçalama), `OPACK` + `Rapport` (Deney #4 canlı iPad baytlarıyla eşleşme), `bplist00` (`Dinit` `vcMediaStreamFramerate=120`, `HEVC`, `enable10BitP3`), tam **`Pair-Verify (M1–M4)`** (Monocypher 4.0.2 X25519 + RFC 8032 Ed25519 + HKDF-SHA512 + **RFC 8439 IETF ChaCha20-Poly1305** `E_OPACK` + 1-bit bozulma reddi), **Windows DPAPI** kimlik kasası, **RFC 3711 SRTP** (`AES-128-CTR + HMAC-SHA1-80`), çoklu datagram **`NTB-16`**, user-space **IPv6/UDP/mDNS**, **`HIDRelay`** (Apple Pencil 2 + Multi-Touch) ve canlı RTX 4060 **120Hz NVENC → RTP → SRTP → Unprotect → NAL** kayıpsız döngüsü.
+- **`live_pipeline_bench.exe` Canlı Ölçümü (`2388×1668 @ 120Hz HEVC 65 Mbps`):**
+  - Masaüstü ekranı (`1920×1080`, AMD Radeon iGPU Optimus köprüsü): Capture `6.64 ms` *(UMDF 2 `IddCx` doğrudan RTX 4060’a bağlandığında `< 0.15 ms` zero-copy olur)*
+  - **Bilinear GPU Ölçekleme (`1920×1080 → 2388×1668 NV12`) + RTX 4060 NVENC:** **`2.54 ms`**
+  - **RFC 7798 RTP (15 KB Jumbo) + RFC 3711 SRTP + UDP/IPv6 + `NTB-16` Batch:** **`0.16 ms`** (`160 µs`!)
+  - **Toplam Encode + Kripto + Ağ + USB Çerçeveleme:** **`2.70 ms`** (120Hz `8.33 ms` bütçesinin ~3 kat altında!)
+  - **USB Çıktısı:** Ortalama **`1.90` NTB bloğu/kare** (`37 KB/kare`)
+- **`sidecar_host.exe --status` Canlı Donanım Doğrulaması:**
+  - RTX 4060 D3D11 + Direct NVENC 120Hz HEVC ✅
+  - DXGI Desktop Duplication ✅
+  - Windows Ink Synthetic `PT_PEN` (Apple Pencil 2) + `PT_TOUCH` (10 parmak) yönetici yetkisi gerekmeden canlı başlatıldı ✅
