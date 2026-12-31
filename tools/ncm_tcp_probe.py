@@ -550,7 +550,14 @@ def rapport_frame(ftype: int, payload: bytes) -> bytes:
     return bytes([ftype, (ln >> 16) & 0xFF, (ln >> 8) & 0xFF, ln & 0xFF]) + payload
 
 
-def probe_rapport_once(link: NcmLink, port: int, label: str, frame_type: int, tlv_items: list[tuple[int, bytes]]) -> dict[str, Any]:
+def probe_rapport_once(
+    link: NcmLink,
+    port: int,
+    label: str,
+    frame_type: int,
+    tlv_items: list[tuple[int, bytes]],
+    hold_seconds: float = 0.0,
+) -> dict[str, Any]:
     print(f"\n=== [2] _companion-link._tcp (Rapport {label}) -> port {port} ===")
     sock = UserTcpSocket(link, port)
     if not sock.connect(timeout=3.0):
@@ -564,7 +571,6 @@ def probe_rapport_once(link: NcmLink, port: int, label: str, frame_type: int, tl
     print(f"[*] Gönderilen Rapport frame: type=0x{frame_type:02X}, len={len(payload)}, hex={frame.hex()}")
     sock.send(frame)
     raw = sock.recv_for(2.0)
-    sock.close()
 
     res: dict[str, Any] = {"connected": True, "rx_len": len(raw), "rx_hex": raw.hex()}
     if len(raw) >= 4:
@@ -572,12 +578,19 @@ def probe_rapport_once(link: NcmLink, port: int, label: str, frame_type: int, tl
         rlen = (raw[1] << 16) | (raw[2] << 8) | raw[3]
         rbody = raw[4 : 4 + rlen]
         print(f"[+] Rapport yanıtı: type=0x{rtype:02X}, len={rlen}")
-        print(f"    ASCII preview: {''.join(chr(c) if 32 <= c < 127 else '.' for c in rbody[:160])}")
-        print(f"    Hex (first 96B): {rbody[:96].hex()}")
+        print(f"    Hex (first 64B): {rbody[:64].hex()}")
         res["resp_type"] = f"0x{rtype:02X}"
         res["resp_len"] = rlen
     else:
         print(f"[*] Yanıt yok veya bağlantı kapandı (rx={len(raw)}B, closed={sock.closed}).")
+
+    if hold_seconds > 0 and not sock.closed:
+        print(f"[*] TCP bağlantısı {hold_seconds:.0f} saniye açık tutuluyor — iPad ekranını kontrol edin...")
+        extra = sock.recv_for(hold_seconds)
+        if extra:
+            print(f"[+] Bekleme sırasında ek veri geldi ({len(extra)}B): {extra[:64].hex()}")
+
+    sock.close()
     return res
 
 
@@ -586,6 +599,7 @@ def main() -> int:
     parser.add_argument("--dump", type=Path, help="Optional JSON output path")
     parser.add_argument("--rsd-only", action="store_true", help="Only probe _remoted._tcp (RSD)")
     parser.add_argument("--rapport-only", action="store_true", help="Only probe _companion-link._tcp (Rapport)")
+    parser.add_argument("--hold-ps", type=float, default=0.0, help="Send ONLY PS_Start and hold TCP open N seconds")
     args = parser.parse_args()
 
     link = NcmLink(pair=2)
@@ -597,6 +611,17 @@ def main() -> int:
             f"_remoted={info['remoted_port']} | _companion-link={info['companion_port']}"
         )
         results: dict[str, Any] = {"discovery": info}
+
+        if args.hold_ps > 0 and info["companion_port"]:
+            results["rapport_pair_setup"] = probe_rapport_once(
+                link,
+                info["companion_port"],
+                "PS_Start (Pair-Setup M1 — HOLD)",
+                0x03,
+                [(0x00, b"\x00"), (0x06, b"\x01")],
+                hold_seconds=args.hold_ps,
+            )
+            return 0
 
         if info["remoted_port"] and not args.rapport_only:
             results["remoted_rsd"] = probe_remoted_rsd(link, info["remoted_port"])

@@ -171,5 +171,23 @@ Apple iOS/iPadOS cihazları takıldığında birden fazla USB konfigürasyonu (`
        - `kTLVType_PublicKey` (384 byte **SRP-6a 3072-bit** sunucu açık anahtarı `B`)
      - **`PV_Start (0x05)` (Pair-Verify M1 — rastgele 32B anahtar)** gönderildiğinde iPad **`0x06` (`PV_Next`, 12 byte)** döndü:
        - `kTLVType_Error = 0x01`, `kTLVType_State = 0x02` (çerçeve ayrıştırıldı, kimlik/bayrak doğrulaması bekleniyor).
+- **Canlı Doğrulama (`--hold-ps 7`):**
+  - `PS_Start (0x03)` sonrası TCP bağlantısı 7 saniye açık tutuldu; iPad 417 byte SRP-6a M2 yanıtı döndü ancak **ekranda kullanıcıya PIN penceresi göstermedi** (Apple TV'den farklı olarak iPadOS `rapportd`, harici PIN ile sıfırdan Pair-Setup açmıyor; eşleşme iCloud/yerel Rapport kimliği üzerinden `Pair-Verify` ile yürüyor).
 - **Sonraki Adım:**
-  - `PS_Start` M2 sırasında iPad ekranında PIN/eşleşme penceresi çıkıp çıkmadığının doğrulanması + Faz 2 (macOS VM statik `SidecarCore` / `Rapport` / `Dinit` protokol sözlüğü).
+  - Faz 2 (macOS VM statik `SidecarCore` / `Rapport` / `Dinit` / 120Hz / HEVC 10-bit / `HIDRelay` protokol sözlüğü) veya Faz 3 (Windows `IddCx` + RTX 4060 NVENC Zero-Copy motoru).
+
+### Deney #5 — RTX 4060 Laptop GPU Zero-Copy D3D11 + Direct NVENC Benchmark (`2388×1668`)
+- **Tarih:** 2026-12-31
+- **Donanım:** `NVIDIA GeForce RTX 4060 Laptop GPU` (Driver `621.47`, `nvEncodeAPI64.dll`), Windows 11 x64, `MSVC 14.44` C++20 (`/O2 /W4`)
+- **Pipeline:** VRAM `BGRA8` → HLSL Compute Shader (`BT.709 BGRA→NV12`) → `NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX` (sıfır CPU kopyası, `NV_ENC_PRESET_P1`, `ULTRA_LOW_LATENCY`, B-frame=0, Periodic Intra-Refresh, sıkı CBR VBV)
+- **Canlı Ölçüm Sonuçları (`build/nvenc_bench.exe`):**
+
+| Profil (`2388×1668`) | Kare Bütçesi | Avg Toplam | p95 | p99 | Max | Gerçek Bitrate | Ort. Kare Boyutu | Sonuç |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **H.264 60Hz (35 Mbps)** | `16.67 ms` | **`2.94 ms`** | `3.34 ms` | `3.86 ms` | `4.11 ms` | `34.48 Mbps` | `70 KB` | **PASS** |
+| **HEVC 60Hz (35 Mbps)** | `16.67 ms` | **`2.81 ms`** | `3.60 ms` | `4.60 ms` | `5.30 ms` | `34.47 Mbps` | `70 KB` | **PASS** |
+| **HEVC 120Hz (65 Mbps)** | `8.33 ms` | **`2.74 ms`** | `4.25 ms` | `6.32 ms` | `7.72 ms` | `64.34 Mbps` | `65 KB` | **PASS** |
+
+- **Mühendislik Çıkarımı:**
+  - `2388×1668 @ 120Hz HEVC 65 Mbps` profilinde 240 ardışık karenin tamamı (`max = 7.72 ms < 8.33 ms`) sıfır kare düşüşüyle kodlandı; ortalama **`2.74 ms`**!
+  - Ortalama `65 KB/kare` boyutu, iPad Pro A12Z’nin **32 KB jumbo CDC-NCM (`NTB-16`)** bloğuna yalnızca **2–3 USB paketinde** sığar.
