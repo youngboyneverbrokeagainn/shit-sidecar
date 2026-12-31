@@ -14,32 +14,47 @@ Windows 11 host üzerinden **USB-C** ile bağlı bir **iPad Pro** cihazında iPa
 
 ## Klasör Yapısı
 
-- `docs/` — Temiz oda protokol şartnamesi ([PROTOCOL_SPEC.md](docs/PROTOCOL_SPEC.md)) ve deney kayıtları.
-- `tools/` — Python 3.14 tabanlı USB descriptor, hız ve protokol keşif araçları.
-- `core/` — C++20 ana çekirdek (`usb_ncm/`, `net/`, `protocol/`, `video/`, `input/`). *(Faz 1B+)*
-- `driver/` — Windows 11 UMDF 2 `IddCx` sanal ekran sürücüsü. *(Faz 3)*
+- `docs/` — Temiz oda protokol şartnamesi ([PROTOCOL_SPEC.md](docs/PROTOCOL_SPEC.md)) ve deney kayıtları (Deney #1–#5).
+- `tools/` — Python 3.14 tabanlı USB descriptor, `GET_MODE`/`SET_MODE` (Config 5), user-mode CDC-NCM (`NTB-16`) IPv6/mDNS/TCP keşif araçları.
+- `core/` — C++20 ana çekirdek:
+  - `core/video/` — Zero-Copy D3D11 Compute Shader (`BGRA8→NV12`), Direct RTX 4060 NVENC (`H.264` & `HEVC`, `ULTRA_LOW_LATENCY`, B-frame=0, Intra-Refresh), `H.264 RFC 6184` & `HEVC RFC 7798` RTP paketleyici ve `nvenc_bench` gecikme profilleyici.
+  - `core/protocol/` — Sıfır bağımlılıklı C++20 `TLV8` (384B parçalamalı), `OPACK` ve 4-byte `Rapport` TCP çerçeveleme.
+  - `core/input/` — Windows 11 `InjectSyntheticPointerInput` tabanlı **Apple Pencil 2** (`PT_PEN`: basınç, eğim X/Y, azimut) + 10 parmak **Multi-Touch** (`PT_TOUCH`) enjektörü.
+  - `core/tests/` — Uçtan uca protokol + canlı RTX 4060 NVENC → RTP kayıpsız doğrulama testleri (`core_tests`).
+- `driver/` — Windows 11 UMDF 2 `IddCx` sanal ekran sürücüsü (`2388×1668 @ 60/120Hz`). *(Sıradaki)*
 - `app/` — Tak-çalıştır PnP arka plan servisi ve sistem tepsisi arayüzü. *(Faz 5)*
 
-## Faz 1 — Hızlı Başlangıç (USB Keşfi)
+## Canlı RTX 4060 Zero-Copy Benchmark Sonuçları (`2388×1668`, Deney #5)
 
-Harici Python paketi gerektirmez (Windows SetupAPI + USB Hub IOCTL'leri doğrudan `ctypes` ile kullanılır):
+| Profil | Kare Bütçesi | Ortalama (Shader + NVENC) | p95 | p99 | Max | Ort. Kare Boyutu |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **H.264 60Hz (35 Mbps)** | `16.67 ms` | **`2.94 ms`** | `3.34 ms` | `3.86 ms` | `4.11 ms` | `70 KB` |
+| **HEVC 60Hz (35 Mbps)** | `16.67 ms` | **`2.81 ms`** | `3.60 ms` | `4.60 ms` | `5.30 ms` | `70 KB` |
+| **HEVC 120Hz (65 Mbps)** | `8.33 ms` | **`2.74 ms`** | `4.25 ms` | `6.32 ms` | `7.72 ms` | `65 KB` |
+
+## Hızlı Başlangıç
+
+### Faz 1 — USB Keşfi (Python 3.14, harici paket yok)
 
 ```powershell
-# Bağlı Apple USB cihazlarını, hızlarını (USB 2.0 vs 3.1) ve tüm konfigürasyon descriptor'larını listele
 python tools/usb_probe.py
+python tools/usb_mode.py --set-mode 3
+python tools/ncm_mdns_probe.py --seconds 8
+python tools/ncm_tcp_probe.py
+```
 
-# Detaylı descriptor dökümünü yerel captures/ klasörüne JSON olarak kaydet
-python tools/usb_probe.py --json captures/ipad_usb_dump.json
+### Faz 3 — C++20 Çekirdek Testleri & RTX 4060 Benchmark (`MSVC 14.44`)
 
-# Tak-çıkar canlı izleme
-python tools/usb_probe.py --watch
+```powershell
+.\build\nvenc_bench.exe
+.\build\core_tests.exe
 ```
 
 ## Yol Haritası
 
 - [x] **Faz 0:** Depo iskeleti, güvenlik kuralları (`.gitignore`), protokol şartnamesi şablonu
-- [x] **Faz 1:** USB descriptor/hız analizi, `SET_MODE` (Config 5 / `05030300`), user-mode CDC-NCM (`NTB-16`) + canlı IPv6 ping & mDNS (`_companion-link._tcp`, `_remoted._tcp`)
-- [ ] **Faz 2:** Statik Sidecar / Rapport / AVConference protokol şartnamesi (`Dinit`, `vcMediaStreamFramerate`, HEVC 10-bit, `HIDRelay`) + TCP/Rapport el sıkışması analizi
-- [ ] **Faz 3:** Windows UMDF 2 `IddCx` (`2388×1668 @ 60/120Hz`) + RTX 4060 NVENC Zero-Copy (`< 2 ms` encode)
-- [ ] **Faz 4:** Rapport `Pair-Verify` + Native Sidecar akışı (60Hz temel + 120Hz / HEVC 10-bit sınır testleri)
-- [ ] **Faz 5:** Apple Pencil 2 & Multi-Touch (Windows Ink) + PnP tak-çalıştır servisi
+- [x] **Faz 1:** USB descriptor/hız analizi, `SET_MODE` (Config 5 / `05030300`), user-mode CDC-NCM (`NTB-16`, 32 KB jumbo) + canlı IPv6 ping, mDNS & TCP/Rapport doğrulaması
+- [x] **Faz 3A:** C++20 Zero-Copy D3D11 + Direct RTX 4060 NVENC (`2388×1668 @ 60/120Hz`, `2.74 ms` avg), H.264/HEVC RTP paketleyici, OPACK/TLV8/Rapport katmanı ve Windows Ink (`PT_PEN` + `PT_TOUCH`) enjektörü
+- [ ] **Faz 3B:** C++20 `usb_ncm` + `lwIP` user-space IPv6 + `Pair-Verify (M1–M4)` / `SRTP` entegrasyonu ve UMDF 2 `IddCx` sanal monitör sürücüsü (`WDK`)
+- [ ] **Faz 4:** Canlı Sidecar akışı (60Hz temel + 120Hz / HEVC 10-bit deneyleri)
+- [ ] **Faz 5:** Apple Pencil 2 & Multi-Touch canlı entegrasyon + PnP tak-çalıştır servisi

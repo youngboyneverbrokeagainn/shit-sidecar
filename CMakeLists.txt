@@ -26,12 +26,14 @@ target_include_directories(nvenc_headers INTERFACE
     "${nv_codec_headers_SOURCE_DIR}/include/ffnvcodec"
 )
 
-# ---------------- core/video: Zero-Copy D3D11 + RTX 4060 Direct NVENC ----------------
+# ---------------- core/video: Zero-Copy D3D11 + RTX 4060 Direct NVENC + RTP ----------------
 add_library(shit_sidecar_video STATIC
     core/video/d3d11_converter.h
     core/video/d3d11_converter.cpp
     core/video/nvenc_encoder.h
     core/video/nvenc_encoder.cpp
+    core/video/rtp_packetizer.h
+    core/video/rtp_packetizer.cpp
 )
 
 target_include_directories(shit_sidecar_video PUBLIC
@@ -99,4 +101,40 @@ target_compile_definitions(shit_sidecar_input PRIVATE
 
 if(MSVC)
     target_compile_options(shit_sidecar_input PRIVATE /W4 /permissive- /Zc:__cplusplus)
+endif()
+
+# ---------------- core/protocol: OPACK, TLV8, Rapport Framing ----------------
+add_library(shit_sidecar_protocol STATIC
+    core/protocol/opack_tlv.h
+    core/protocol/opack_tlv.cpp
+)
+
+target_include_directories(shit_sidecar_protocol PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/core"
+)
+
+if(MSVC)
+    target_compile_options(shit_sidecar_protocol PRIVATE /W4 /permissive- /Zc:__cplusplus)
+endif()
+
+# ---------------- core_tests: Protocol + End-to-End NVENC -> RTP Tests ----------------
+add_executable(core_tests
+    core/tests/core_tests.cpp
+)
+
+target_link_libraries(core_tests PRIVATE
+    shit_sidecar_video
+    shit_sidecar_protocol
+    shit_sidecar_input
+)
+
+target_compile_definitions(core_tests PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    UNICODE
+    _UNICODE
+)
+
+if(MSVC)
+    target_compile_options(core_tests PRIVATE /W4 /permissive- /Zc:__cplusplus)
 endif()
